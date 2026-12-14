@@ -33,10 +33,13 @@ export default async function handler(req, res) {
     return response.json();
   };
   try {
-    const result = await post('/contact/sync', { contact: {
-      email: body.email.trim(), firstName, lastName: lastNames.join(' '),
-      phone: String(body.phone || '').replace(/\D/g, ''), fieldValues
-    } });
+    const [result] = await Promise.all([
+      post('/contact/sync', { contact: {
+        email: body.email.trim(), firstName, lastName: lastNames.join(' '),
+        phone: String(body.phone || '').replace(/\D/g, ''), fieldValues
+      } }),
+      sendMake(body)
+    ]);
     await post('/contactTags', { contactTag: { contact: result.contact.id, tag: '489' } });
     return res.status(200).json({ success: true });
   } catch (error) {
@@ -44,5 +47,36 @@ export default async function handler(req, res) {
     return res.status(502).json({ message: 'Unable to process enrollment' });
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+async function sendMake(data) {
+  const destination = '6do9g93gbvatij8r7qsiruyhov4xj9bg';
+  if (!/^\S+@[^\s@]+\.\S+$/.test(data.email || '')) return false;
+  const fields = ['nome', 'name', 'email', 'telefone', 'phone', 'whatsapp', 'formacao',
+    'graduacao', 'education', 'area', 'education_area', 'utm_source', 'utm_medium',
+    'utm_campaign', 'utm_content', 'utm_term'];
+  const payload = Object.fromEntries(fields.map(field => [field, data[field] ?? '']));
+  if (Object.values(payload).some(value =>
+    !['string', 'number'].includes(typeof value) || String(value).length > 500)) return false;
+  try {
+    const response = await fetch('https://hook.us1.make.com/' + destination, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...payload,
+        nome: payload.nome || payload.name,
+        telefone: payload.telefone || payload.phone || payload.whatsapp,
+        formacao: payload.formacao || payload.graduacao || payload.education,
+        area: payload.area || payload.education_area,
+        data_inscricao: new Date().toISOString()
+      }),
+      signal: AbortSignal.timeout(2500)
+    });
+    if (!response.ok) console.error('Make rejeitou o envio', response.status);
+    return response.ok;
+  } catch {
+    console.error('Falha de comunicação com Make');
+    return false;
   }
 }
